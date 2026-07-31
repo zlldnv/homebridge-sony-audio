@@ -1,13 +1,51 @@
+import {
+  ApiNotification,
+  ApiNotificationResponce,
+  ApiRequestCurrentExternalTerminalsStatus,
+  ApiRequestGetInterfaceInformation,
+  ApiRequestGetPowerStatus,
+  ApiRequestGetSchemeList,
+  ApiRequestGetSourceList,
+  ApiRequestPausePlayingContent,
+  ApiRequestPlayingContentInfo,
+  ApiRequestSetAudioMute,
+  ApiRequestSetAudioVolume,
+  ApiRequestSetPlayContent,
+  ApiRequestSetPowerStatus,
+  ApiRequestSupportedApiInfo,
+  ApiRequestSystemInformation,
+  ApiRequestVolumeInformation,
+  ApiResponceExternalTerminalStatus,
+  ApiResponceInterfaceInformation,
+  ApiResponceNotifyExternalTerminalStatus,
+  ApiResponceNotifyPlayingContentInfo,
+  ApiResponceNotifyPowerStatus,
+  ApiResponceNotifyVolumeInformation,
+  ApiResponcePlayingContentInfo,
+  ApiResponcePowerStatus,
+  ApiResponceSchemeList,
+  ApiResponceSourceList,
+  ApiResponceSwitchNotifications,
+  ApiResponceVolumeInformation,
+  ExternalTerminal,
+  GenericApiError,
+  IncompatibleDeviceCategoryError,
+  NotificationMethods,
+  SourceInfo,
+  TerminalTypeMeta,
+  UnsupportedVersionApiError,
+  VolumeInformation,
+} from './api';
+import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
+
+import { EventEmitter } from 'events';
+import { Logger } from 'homebridge';
 /* eslint-disable max-len */
 import { URL } from 'url';
-import { GenericApiError, ApiRequestCurrentExternalTerminalsStatus, ApiRequestSupportedApiInfo, ApiRequestSystemInformation, UnsupportedVersionApiError, ApiResponceSwitchNotifications, ApiNotificationResponce, NotificationMethods, ApiResponceNotifyVolumeInformation, ApiResponceNotifyPowerStatus, ApiResponceNotifyPlayingContentInfo, ApiRequestGetPowerStatus, VolumeInformation, ApiRequestVolumeInformation, ApiResponcePowerStatus, ExternalTerminal, ApiResponceExternalTerminalStatus, ApiResponceVolumeInformation, ApiResponceNotifyExternalTerminalStatus, ApiRequestSetAudioVolume, ApiRequestSetPowerStatus, ApiRequestSetAudioMute, ApiRequestSetPlayContent, ApiRequestPlayingContentInfo, ApiResponcePlayingContentInfo, TerminalTypeMeta, ApiRequestGetSchemeList, ApiResponceSchemeList, ApiRequestPausePlayingContent, ApiRequestGetInterfaceInformation, ApiResponceInterfaceInformation, IncompatibleDeviceCategoryError, ApiNotification } from './api';
-import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
-import { Logger } from 'homebridge';
 import WebSocket from 'ws';
-import { EventEmitter } from 'events';
 
 /**
- * A class of the system info of the device.  
+ * A class of the system info of the device.
  * Docs [here](https://developer.sony.com/develop/audio-control-api/api-references/api-overview-2#_getsysteminformation_v1_4)
  */
 export interface SonyDeviceSystemInformation {
@@ -191,8 +229,13 @@ const COMPATIBLE_DEVICE_CATEGORIES = [
 ];
 
 /**
+ * Model names that are explicitly supported even if category doesn't match
+ */
+const COMPATIBLE_DEVICE_MODELS = ['STR-AN1000'];
+
+/**
  * Devices terminals which hasn't in getCurrentExternalTerminalsStatus api
- * from [here](https://developer.sony.com/develop/audio-control-api/api-references/device-uri) 
+ * from [here](https://developer.sony.com/develop/audio-control-api/api-references/device-uri)
  */
 const DEVICE_TERMINALS: {
   scheme: string;
@@ -279,22 +322,15 @@ const RE_EXT_OUTPUT = new RegExp('extOutput:*');
 const SUBSCRIBE_NOTIFICATIONS = [
   {
     service: 'system',
-    notifications: [
-      NotificationMethods.POWER,
-    ],
+    notifications: [NotificationMethods.POWER],
   },
   {
     service: 'audio',
-    notifications: [
-      NotificationMethods.VOLUME,
-    ],
+    notifications: [NotificationMethods.VOLUME],
   },
   {
     service: 'avContent',
-    notifications: [
-      NotificationMethods.TERMINAL,
-      NotificationMethods.CONTENT,
-    ],
+    notifications: [NotificationMethods.TERMINAL, NotificationMethods.CONTENT],
   },
 ];
 
@@ -302,7 +338,6 @@ const RECONNECT_TIMEOUT = 5000;
 const REQUEST_TIMEOUT = 5000;
 const WEBSOCKET_REQUEST_TIMEOUT = 3000;
 const WEBSOCKET_HEARTBEAT_INTERVAL = 60 * 1000;
-
 
 export class SonyDevice extends EventEmitter {
   private readonly log: Logger;
@@ -349,7 +384,7 @@ export class SonyDevice extends EventEmitter {
   public apisInfo: SonyDeviceApiInfo[];
   private _externalTerminals: ExternalTerminal[] | null = null;
   private _volumeInformation: VolumeInformation[] | null = null;
-  
+
   private axiosInstance: AxiosInstance;
   private axiosInstanceSoap?: AxiosInstance;
   private wsClients: Map<string, WebSocket>;
@@ -359,7 +394,13 @@ export class SonyDevice extends EventEmitter {
   public UDN: string;
   public manufacturer = 'Sony Corporation';
 
-  private constructor(baseUrl: URL, upnpUrl: URL | undefined, udn: string, apisInfo: SonyDeviceApiInfo[], log: Logger) {
+  private constructor(
+    baseUrl: URL,
+    upnpUrl: URL | undefined,
+    udn: string,
+    apisInfo: SonyDeviceApiInfo[],
+    log: Logger,
+  ) {
     super();
     this.readyState = SonyDevice.CREATING;
     this.baseUrl = baseUrl;
@@ -374,20 +415,28 @@ export class SonyDevice extends EventEmitter {
       headers: { 'content-type': 'application/json' },
       timeout: REQUEST_TIMEOUT,
     });
-    this.axiosInstance.interceptors.response.use(SonyDevice.responseInterceptor(this.log));
-    this.axiosInstance.interceptors.request.use(SonyDevice.requestInterceptorLogger(this.log));
+    this.axiosInstance.interceptors.response.use(
+      SonyDevice.responseInterceptor(this.log),
+    );
+    this.axiosInstance.interceptors.request.use(
+      SonyDevice.requestInterceptorLogger(this.log),
+    );
 
     if (this.upnpUrl) {
       this.axiosInstanceSoap = axios.create({
         baseURL: this.upnpUrl.href,
         headers: {
-          'SOAPACTION': '"urn:schemas-sony-com:service:IRCC:1#X_SendIRCC"', 
+          SOAPACTION: '"urn:schemas-sony-com:service:IRCC:1#X_SendIRCC"',
           'Content-Type': 'text/xml; charset="utf-8"',
         },
         timeout: REQUEST_TIMEOUT,
       });
-      this.axiosInstanceSoap.interceptors.response.use(SonyDevice.responseInterceptor(this.log));
-      this.axiosInstanceSoap.interceptors.request.use(SonyDevice.requestInterceptorLogger(this.log));
+      this.axiosInstanceSoap.interceptors.response.use(
+        SonyDevice.responseInterceptor(this.log),
+      );
+      this.axiosInstanceSoap.interceptors.request.use(
+        SonyDevice.requestInterceptorLogger(this.log),
+      );
     }
     this.wsClients = new Map<string, WebSocket>();
     this.readyState = SonyDevice.READY;
@@ -397,9 +446,11 @@ export class SonyDevice extends EventEmitter {
    * Return device id
    */
   public getDeviceID() {
-    return this.systemInfo.serial !== '' ? this.systemInfo.serial :
-      this.systemInfo.macAddr !== '' ? this.systemInfo.macAddr :
-        this.systemInfo.wirelessMacAddr;
+    return this.systemInfo.serial !== ''
+      ? this.systemInfo.serial
+      : this.systemInfo.macAddr !== ''
+        ? this.systemInfo.macAddr
+        : this.systemInfo.wirelessMacAddr;
   }
 
   /**
@@ -409,9 +460,9 @@ export class SonyDevice extends EventEmitter {
     const version = request.version;
     const method = request.method;
 
-    const reqApis = this.apisInfo?.find(a => a.service === service);
-    const reqApi = reqApis?.apis.find(m => m.name === method);
-    const validVersions = reqApi?.versions.map(x => x.version);
+    const reqApis = this.apisInfo?.find((a) => a.service === service);
+    const reqApi = reqApis?.apis.find((m) => m.name === method);
+    const validVersions = reqApi?.versions.map((x) => x.version);
     if (validVersions) {
       return validVersions.includes(version);
     } else {
@@ -422,18 +473,123 @@ export class SonyDevice extends EventEmitter {
   public async getExternalTerminals(): Promise<ExternalTerminal[] | null> {
     if (!this._externalTerminals) {
       // get the terminals info from device
-      const resTerminals = await this.axiosInstance.post('/avContent', JSON.stringify(ApiRequestCurrentExternalTerminalsStatus));
-      const terminals = resTerminals.data as unknown as ApiResponceExternalTerminalStatus;
+      const resTerminals = await this.axiosInstance.post(
+        '/avContent',
+        JSON.stringify(ApiRequestCurrentExternalTerminalsStatus),
+      );
+      const terminals =
+        resTerminals.data as unknown as ApiResponceExternalTerminalStatus;
       this._externalTerminals = terminals.result[0];
+
+      // Try to get all sources using getSourceList API to find missing inputs
+      try {
+        if (this.validateRequest('avContent', ApiRequestGetSourceList)) {
+          const resSourceList = await this.axiosInstance.post(
+            '/avContent',
+            JSON.stringify(ApiRequestGetSourceList),
+          );
+          const sourceList =
+            resSourceList.data as unknown as ApiResponceSourceList;
+          const sources = sourceList.result[0];
+
+          // Add sources that are not already in terminals
+          sources.forEach((source: SourceInfo) => {
+            // Skip if it's an output (zone)
+            if (RE_EXT_OUTPUT.test(source.uri)) {
+              return;
+            }
+
+            // Check if this source already exists
+            const exists = this._externalTerminals?.some(
+              (t) => t.uri === source.uri,
+            );
+            if (!exists) {
+              // Map meta string to TerminalTypeMeta enum
+              let meta: TerminalTypeMeta = TerminalTypeMeta.NO_INFO;
+              if (source.meta) {
+                // Direct mapping for common meta types
+                if (source.meta === 'meta:tv') {
+                  meta = TerminalTypeMeta.TV;
+                } else if (source.meta === 'meta:video') {
+                  meta = TerminalTypeMeta.VIDEO;
+                } else if (source.meta === 'meta:hdmi') {
+                  meta = TerminalTypeMeta.HDMI;
+                } else if (source.meta === 'meta:sat-catv') {
+                  meta = TerminalTypeMeta.SAT_CATV;
+                } else if (source.meta === 'meta:game') {
+                  meta = TerminalTypeMeta.GAME;
+                } else if (source.meta === 'meta:btaudio') {
+                  meta = TerminalTypeMeta.BTAUDIO;
+                } else if (source.meta === 'meta:source') {
+                  meta = TerminalTypeMeta.SOURCE;
+                } else if (source.meta === 'meta:pc') {
+                  meta = TerminalTypeMeta.PC;
+                } else if (source.meta === 'meta:optical') {
+                  meta = TerminalTypeMeta.OPTICAL;
+                } else if (source.meta === 'meta:coaxial') {
+                  meta = TerminalTypeMeta.COAXIAL;
+                } else if (source.meta === 'meta:line') {
+                  meta = TerminalTypeMeta.LINE;
+                } else if (source.meta === 'meta:bd-dvd') {
+                  meta = TerminalTypeMeta.BD_DVD;
+                } else if (source.meta === 'meta:sacd-cd') {
+                  meta = TerminalTypeMeta.SACD_CD;
+                } else if (source.meta === 'meta:tuner') {
+                  meta = TerminalTypeMeta.TUNER;
+                } else if (source.meta === 'meta:usbdac') {
+                  meta = TerminalTypeMeta.USBDAC;
+                } else if (source.meta === 'meta:storage') {
+                  meta = TerminalTypeMeta.USBDAC;
+                } // storage often uses usbdac meta
+              }
+
+              this._externalTerminals?.push({
+                connection: 'connected',
+                title: source.title || source.uri,
+                uri: source.uri,
+                meta: meta,
+                active: 'inactive',
+              });
+            }
+          });
+        }
+      } catch (err) {
+        this.log.debug('getSourceList API not available or failed, skipping');
+      }
+
       // add other terminals
       const schemes = await this.getSchemes();
-      DEVICE_TERMINALS.forEach(t => {
+      DEVICE_TERMINALS.forEach((t) => {
         if (t.readonly) {
-          if (schemes.includes(t.scheme)) { // device support that input terminal
+          if (schemes.includes(t.scheme)) {
+            // device support that input terminal
+            const exists = this._externalTerminals?.some(
+              (term) => term.uri === t.terminal.uri,
+            );
+            if (!exists) {
+              this._externalTerminals?.push(t.terminal);
+            }
+          }
+        } else {
+          // add all non-readonly terminals
+          const exists = this._externalTerminals?.some(
+            (term) => term.uri === t.terminal.uri,
+          );
+          if (!exists) {
             this._externalTerminals?.push(t.terminal);
           }
-        } else { // add all readonly terminals
-          this._externalTerminals?.push(t.terminal);
+        }
+      });
+
+      // Add auto-naming for zones (outputs)
+      this._externalTerminals?.forEach((terminal) => {
+        if (RE_EXT_OUTPUT.test(terminal.uri)) {
+          // Extract zone number from URI like "extOutput:zone?zone=1"
+          const zoneMatch = terminal.uri.match(/zone=(\d+)/);
+          if (zoneMatch && !terminal.title) {
+            const zoneNumber = zoneMatch[1];
+            terminal.title = `Zone ${zoneNumber}`;
+          }
         }
       });
     }
@@ -444,15 +600,21 @@ export class SonyDevice extends EventEmitter {
    * Terminal is read-only and cannot be select by the user?
    */
   public isReadonlyTerminal(terminal: ExternalTerminal): boolean {
-    const readonlyTerminalsUri = DEVICE_TERMINALS.find(t => !t.readonly && t.terminal.uri === terminal.uri);
+    const readonlyTerminalsUri = DEVICE_TERMINALS.find(
+      (t) => !t.readonly && t.terminal.uri === terminal.uri,
+    );
     return !!readonlyTerminalsUri;
   }
 
   public async getVolumeInformation(): Promise<VolumeInformation[] | null> {
     if (!this._volumeInformation) {
       // get the volume info from device
-      const resVolumes = await this.axiosInstance.post('/audio', JSON.stringify(ApiRequestVolumeInformation));
-      const volumes = resVolumes.data as unknown as ApiResponceVolumeInformation;
+      const resVolumes = await this.axiosInstance.post(
+        '/audio',
+        JSON.stringify(ApiRequestVolumeInformation),
+      );
+      const volumes =
+        resVolumes.data as unknown as ApiResponceVolumeInformation;
       this._volumeInformation = volumes.result[0];
     }
     return this._volumeInformation;
@@ -466,17 +628,23 @@ export class SonyDevice extends EventEmitter {
     const req: ApiRequestPlayingContentInfo = {
       id: 37,
       method: 'getPlayingContentInfo',
-      params: [ {} ],
+      params: [{}],
       version: '1.2',
     };
     const zone = await this.getActiveZone();
     if (zone) {
       req.params[0].output = zone.uri;
     }
-    const res = await this.axiosInstance.post('/' + service, JSON.stringify(req));
+    const res = await this.axiosInstance.post(
+      '/' + service,
+      JSON.stringify(req),
+    );
     const playingInfo = res.data as ApiResponcePlayingContentInfo;
-    if (playingInfo.result[0].length === 1) { // info with only one zone
-      return this.getTerminalBySource(playingInfo.result[0][0].source || playingInfo.result[0][0].uri);
+    if (playingInfo.result[0].length === 1) {
+      // info with only one zone
+      return this.getTerminalBySource(
+        playingInfo.result[0][0].source || playingInfo.result[0][0].uri,
+      );
     }
     return null; // no active zone
   }
@@ -484,18 +652,18 @@ export class SonyDevice extends EventEmitter {
   /**
    * Return external terminals which are inputs
    */
-  public async getInputs():Promise<ExternalTerminal[]> {
+  public async getInputs(): Promise<ExternalTerminal[]> {
     const exTerminals = await this.getExternalTerminals();
-    const inputs = exTerminals?.filter(t => !RE_EXT_OUTPUT.test(t.uri));
+    const inputs = exTerminals?.filter((t) => !RE_EXT_OUTPUT.test(t.uri));
     return inputs ? inputs : [];
   }
 
   /**
    * Return external terminals which are zone, aka outputs
    */
-  public async getZones():Promise<ExternalTerminal[] | null> {
+  public async getZones(): Promise<ExternalTerminal[] | null> {
     const exTerminals = await this.getExternalTerminals();
-    const inputs = exTerminals?.filter(t => RE_EXT_OUTPUT.test(t.uri));
+    const inputs = exTerminals?.filter((t) => RE_EXT_OUTPUT.test(t.uri));
     return inputs ? inputs : null;
   }
 
@@ -504,12 +672,12 @@ export class SonyDevice extends EventEmitter {
    * If no active zone, return `null`.
    * It's mean that only one zone exist, i.e. no output terminals
    */
-  public async getActiveZone():Promise<ExternalTerminal | null> {
+  public async getActiveZone(): Promise<ExternalTerminal | null> {
     const zones = await this.getZones();
     if (zones === null) {
       return null;
     } else {
-      const activeZone = zones.find(zone => zone.active === 'active');
+      const activeZone = zones.find((zone) => zone.active === 'active');
       return activeZone ? activeZone : null;
     }
   }
@@ -518,13 +686,16 @@ export class SonyDevice extends EventEmitter {
    * Return the list of schemes that device can handle.
    */
   private async getSchemes(): Promise<string[]> {
-    const resSchemes = await this.axiosInstance.post('/avContent', JSON.stringify(ApiRequestGetSchemeList));
+    const resSchemes = await this.axiosInstance.post(
+      '/avContent',
+      JSON.stringify(ApiRequestGetSchemeList),
+    );
     const schemes = resSchemes.data as unknown as ApiResponceSchemeList;
-    return schemes.result[0].map(s => s.scheme);
+    return schemes.result[0].map((s) => s.scheme);
   }
 
   /**
-   * Check the API response for returned error  
+   * Check the API response for returned error
    * Decsription of errors [here](https://developer.sony.com/develop/audio-control-api/api-references/error-codes).
    * @param response
    */
@@ -534,7 +705,9 @@ export class SonyDevice extends EventEmitter {
       if (typeof response.data === 'object' && response.data !== null) {
         if ('error' in response.data) {
           // TODO: add a device ip address for identification of the device
-          const errMsg = `Device API got an error: ${JSON.stringify(response.data)}`;
+          const errMsg = `Device API got an error: ${JSON.stringify(
+            response.data,
+          )}`;
           return Promise.reject(new GenericApiError(errMsg));
         } else {
           return response;
@@ -546,49 +719,92 @@ export class SonyDevice extends EventEmitter {
   }
 
   /**
-   * Logging requests for debug  
+   * Logging requests for debug
    * @param request
    */
   static requestInterceptorLogger(log: Logger) {
     return (request: AxiosRequestConfig) => {
-      log.debug(`Request to device\n${request.baseURL}:\n${JSON.stringify(request.data)}`);
+      log.debug(
+        `Request to device\n${request.baseURL}:\n${JSON.stringify(
+          request.data,
+        )}`,
+      );
       return request;
     };
   }
 
   /**
-   * Create and initialize the new device.  
+   * Create and initialize the new device.
    * Get info about supported api and system
    */
-  public static async createDevice(baseUrl: URL, upnpUrl: URL | undefined, udn: string, log: Logger) {
+  public static async createDevice(
+    baseUrl: URL,
+    upnpUrl: URL | undefined,
+    udn: string,
+    log: Logger,
+  ) {
     const axiosInstance = axios.create({
       baseURL: baseUrl.href,
       headers: { 'content-type': 'application/json' },
       timeout: 0, // when device is turning on, some time it has long answer time.
     });
-    axiosInstance.interceptors.response.use(SonyDevice.responseInterceptor(log));
-    axiosInstance.interceptors.request.use(SonyDevice.requestInterceptorLogger(log));
+    axiosInstance.interceptors.response.use(
+      SonyDevice.responseInterceptor(log),
+    );
+    axiosInstance.interceptors.request.use(
+      SonyDevice.requestInterceptorLogger(log),
+    );
 
     // Checks the device against a compatible category of the device
-    const resInterfaceInfo = await axiosInstance.post('/system', JSON.stringify(ApiRequestGetInterfaceInformation));
-    const interfaceInfo = resInterfaceInfo.data as ApiResponceInterfaceInformation;
-    if (!COMPATIBLE_DEVICE_CATEGORIES.includes(interfaceInfo.result[0].productCategory)) {
-      // device has an incompatible category
-      throw new IncompatibleDeviceCategoryError(`Device at ${baseUrl.href} has an incompatible category "${interfaceInfo.result[0].productCategory}"`);
+    const resInterfaceInfo = await axiosInstance.post(
+      '/system',
+      JSON.stringify(ApiRequestGetInterfaceInformation),
+    );
+    const interfaceInfo =
+      resInterfaceInfo.data as ApiResponceInterfaceInformation;
+    const productCategory = interfaceInfo.result[0].productCategory;
+    const modelName = interfaceInfo.result[0].modelName;
+
+    // Log device information for debugging
+    log.debug(
+      `Device info - Model: "${modelName}", Category: "${productCategory}"`,
+    );
+
+    // Check if device is compatible by category or by model name
+    const isCompatibleCategory =
+      COMPATIBLE_DEVICE_CATEGORIES.includes(productCategory);
+    const isCompatibleModel = COMPATIBLE_DEVICE_MODELS.some(
+      (model) =>
+        modelName && modelName.toUpperCase().includes(model.toUpperCase()),
+    );
+
+    if (!isCompatibleCategory && !isCompatibleModel) {
+      // device has an incompatible category and is not in the compatible models list
+      throw new IncompatibleDeviceCategoryError(
+        `Device at ${baseUrl.href} has an incompatible category "${productCategory}" and model "${modelName}" is not in the supported models list`,
+      );
     }
 
-    const resApiInfo = await axiosInstance.post('/guide', JSON.stringify(ApiRequestSupportedApiInfo));
+    const resApiInfo = await axiosInstance.post(
+      '/guide',
+      JSON.stringify(ApiRequestSupportedApiInfo),
+    );
     const apisInfo = resApiInfo.data.result[0];
 
     const device = new SonyDevice(baseUrl, upnpUrl, udn, apisInfo, log);
-    
+
     // Gets general system information for the device.
     // check the request for API version compliance
     const service = 'system';
     if (!device.validateRequest(service, ApiRequestSystemInformation)) {
-      throw new UnsupportedVersionApiError(`The specified api version is not supported by the device ${baseUrl.hostname}`);
+      throw new UnsupportedVersionApiError(
+        `The specified api version is not supported by the device ${baseUrl.hostname}`,
+      );
     }
-    const resSystemInfo = await axiosInstance.post('/' + service, JSON.stringify(ApiRequestSystemInformation));
+    const resSystemInfo = await axiosInstance.post(
+      '/' + service,
+      JSON.stringify(ApiRequestSystemInformation),
+    );
     const systemInfo = resSystemInfo.data.result[0];
     Object.assign(device.systemInfo, systemInfo);
 
@@ -600,7 +816,9 @@ export class SonyDevice extends EventEmitter {
    * Initialize notifications for given events
    */
   public subscribe() {
-    SUBSCRIBE_NOTIFICATIONS.forEach(subscriber => this.createWebSocket(subscriber.service));
+    SUBSCRIBE_NOTIFICATIONS.forEach((subscriber) =>
+      this.createWebSocket(subscriber.service),
+    );
   }
 
   /**
@@ -609,7 +827,9 @@ export class SonyDevice extends EventEmitter {
   public unsubscribe() {
     this.readyState = SonyDevice.CLOSING;
     this.wsClients.forEach((ws, service) => {
-      this.log.debug(`Device ${this.systemInfo.name} unsubscribing from ${service} service`);
+      this.log.debug(
+        `Device ${this.systemInfo.name} unsubscribing from ${service} service`,
+      );
       // unsubscribe from all notifications
       const disables = this.getAvailibleNotifications(service);
       if (ws.readyState === WebSocket.OPEN) {
@@ -619,10 +839,10 @@ export class SonyDevice extends EventEmitter {
   }
 
   /**
-   * Create a new socket for the given service.  
+   * Create a new socket for the given service.
    * If socket already exist, only request current notifications subscriptions
-   * @param service 
-   * @returns 
+   * @param service
+   * @returns
    */
   private createWebSocket(service: string): void {
     if (this.wsClients.has(service)) {
@@ -651,7 +871,9 @@ export class SonyDevice extends EventEmitter {
           ws.send(ws['subscriptionCommand']);
         }
         ws['heartbeatTimeout'] = setTimeout(() => {
-          device.log.debug(`Device ${device.systemInfo.name} heartbeat timeout`);
+          device.log.debug(
+            `Device ${device.systemInfo.name} heartbeat timeout`,
+          );
           ws['isAlive'] = false;
           ws.terminate();
         }, WEBSOCKET_REQUEST_TIMEOUT);
@@ -659,26 +881,39 @@ export class SonyDevice extends EventEmitter {
     }
 
     ws.on('open', () => {
-      this.log.debug(`Device ${this.systemInfo.name} opened a socked ${url.href}`);
+      this.log.debug(
+        `Device ${this.systemInfo.name} opened a socked ${url.href}`,
+      );
       heartbeat(this);
-      // To get current notification settings, send an empty 'switchNotifications' 
+      // To get current notification settings, send an empty 'switchNotifications'
       // message with an ID of '1'
       ws.send(JSON.stringify(this.switchNotifications(1, [], [])));
     });
     ws.on('message', (data) => {
-      const response: ApiResponceSwitchNotifications = JSON.parse(data as string);
+      const response: ApiResponceSwitchNotifications = JSON.parse(
+        data as string,
+      );
       if ('id' in response) {
-        if (response.id === 1) { // enable notification
-          this.log.debug(`Device ${this.systemInfo.name} received initial message ${data as string}`);
+        if (response.id === 1) {
+          // enable notification
+          this.log.debug(
+            `Device ${this.systemInfo.name} received initial message ${
+              data as string
+            }`,
+          );
           const enabled: ApiNotification[] = []; // response.result[0].enabled;
           const disabled: ApiNotification[] = []; // response.result[0].disabled;
-          const shouldEnabled = SUBSCRIBE_NOTIFICATIONS.filter(s => s.service === service)[0].notifications;
+          const shouldEnabled = SUBSCRIBE_NOTIFICATIONS.filter(
+            (s) => s.service === service,
+          )[0].notifications;
           // if shouldEnabled equal to returned enabled, this mean what nothing to do. All ok
           if (shouldEnabled.length === enabled.length) {
             return;
-          } 
+          }
           // else we need to resubscribe
-          const all_notifications = [...response.result[0].enabled].concat([...response.result[0].disabled]);
+          const all_notifications = [...response.result[0].enabled].concat([
+            ...response.result[0].disabled,
+          ]);
           for (let i = 0; i < all_notifications.length; i++) {
             const item = all_notifications[i];
             if (shouldEnabled.includes(item.name as NotificationMethods)) {
@@ -687,28 +922,54 @@ export class SonyDevice extends EventEmitter {
               disabled.push(item);
             }
           }
-          if (shouldEnabled.length !== enabled.length) { // something wrong... or not. For example HT-ZF9 hasn't a notifyExternalTerminalStatus. See #1
-            this.log.debug(`Device ${this.systemInfo.name} does not have the required notifier. Should be ${JSON.stringify(shouldEnabled)}, but found ${JSON.stringify(enabled)}`);
+          if (shouldEnabled.length !== enabled.length) {
+            // something wrong... or not. For example HT-ZF9 hasn't a notifyExternalTerminalStatus. See #1
+            this.log.debug(
+              `Device ${
+                this.systemInfo.name
+              } does not have the required notifier. Should be ${JSON.stringify(
+                shouldEnabled,
+              )}, but found ${JSON.stringify(enabled)}`,
+            );
           }
 
-          this.log.debug(`Device ${this.systemInfo.name} sent subscribe message ${JSON.stringify(this.switchNotifications(2, disabled, enabled))}`);
-          ws['subscriptionCommand'] = JSON.stringify(this.switchNotifications(2, disabled, enabled));
+          this.log.debug(
+            `Device ${
+              this.systemInfo.name
+            } sent subscribe message ${JSON.stringify(
+              this.switchNotifications(2, disabled, enabled),
+            )}`,
+          );
+          ws['subscriptionCommand'] = JSON.stringify(
+            this.switchNotifications(2, disabled, enabled),
+          );
           ws.send(ws['subscriptionCommand']);
-
-        } else if (response.id === 100) { // unsubscribe from notifications
+        } else if (response.id === 100) {
+          // unsubscribe from notifications
           clearInterval(ws['heartbeat']);
           clearTimeout(ws['heartbeatTimeout']);
           ws.terminate();
         } else {
-          this.log.debug(`Device ${this.systemInfo.name} received subscription status ${data as string}`);
+          this.log.debug(
+            `Device ${this.systemInfo.name} received subscription status ${
+              data as string
+            }`,
+          );
           if (this.emitRestoreEvent) {
             this.emitRestoreEvent = false;
             this.emit(DEVICE_EVENTS.RESTORE);
           }
         }
-      } else { // here handle received notification
-        this.log.debug(`Device ${this.systemInfo.name} received notification ${data as string}`);
-        this.handleNotificationMessage(response as unknown as ApiNotificationResponce);
+      } else {
+        // here handle received notification
+        this.log.debug(
+          `Device ${this.systemInfo.name} received notification ${
+            data as string
+          }`,
+        );
+        this.handleNotificationMessage(
+          response as unknown as ApiNotificationResponce,
+        );
       }
       clearTimeout(ws['heartbeatTimeout']);
     });
@@ -724,7 +985,9 @@ export class SonyDevice extends EventEmitter {
       }
     });
     ws.on('error', (err) => {
-      this.log.debug(`ERROR: Device ${this.systemInfo.name} has a comunication error: ${err.message}`);
+      this.log.debug(
+        `ERROR: Device ${this.systemInfo.name} has a comunication error: ${err.message}`,
+      );
       if (this.wsClients.has(service)) {
         this.wsClients.get(service)!.terminate();
       }
@@ -737,29 +1000,35 @@ export class SonyDevice extends EventEmitter {
   /**
    * A switchNotifications Request
    * taken [here](https://developer.sony.com/develop/audio-control-api/get-started/websocket-example#tutorial-step-3)
-   * @param id 
-   * @param disable 
-   * @param enable 
+   * @param id
+   * @param disable
+   * @param enable
    */
-  private switchNotifications(id: number, disable: ApiNotification[], enable: ApiNotification[]){
+  private switchNotifications(
+    id: number,
+    disable: ApiNotification[],
+    enable: ApiNotification[],
+  ) {
     return {
       method: 'switchNotifications',
       id: id,
-      params: [{
-        disabled: disable,
-        enabled: enable,
-      }],
+      params: [
+        {
+          disabled: disable,
+          enabled: enable,
+        },
+      ],
       version: '1.0',
     };
   }
 
   /**
    * Returns all availible notifications of the device
-   * @param service 
-   * @returns 
+   * @param service
+   * @returns
    */
   private getAvailibleNotifications(service: string): ApiNotification[] {
-    const serviceApiInfo = this.apisInfo.find(v => v.service === service);
+    const serviceApiInfo = this.apisInfo.find((v) => v.service === service);
     if (!serviceApiInfo) {
       return [];
     }
@@ -796,13 +1065,20 @@ export class SonyDevice extends EventEmitter {
         const volumeInfo = msg.params[0];
         // update _volumeInformation
         if (this._volumeInformation) {
-          const volumeIdx = this._volumeInformation.findIndex(v => v.output === volumeInfo.output);
+          const volumeIdx = this._volumeInformation.findIndex(
+            (v) => v.output === volumeInfo.output,
+          );
           if (volumeIdx !== -1) {
             Object.assign(this._volumeInformation[volumeIdx], volumeInfo);
           }
         }
 
-        const mute = volumeInfo.mute === 'on' ? true : volumeInfo.mute === 'off' ? false : null;
+        const mute =
+          volumeInfo.mute === 'on'
+            ? true
+            : volumeInfo.mute === 'off'
+              ? false
+              : null;
         const volume = volumeInfo.volume;
         if (volume !== -1) {
           this.emit(DEVICE_EVENTS.VOLUME, volume);
@@ -821,13 +1097,19 @@ export class SonyDevice extends EventEmitter {
       }
       case NotificationMethods.TERMINAL: {
         // receive like {"method":"notifyExternalTerminalStatus","params":[{"active":"active","connection":"connected","label":"","uri":"extOutput:zone?zone=1"}],"version":"1.0"}
-        const msg = message as unknown as ApiResponceNotifyExternalTerminalStatus;
+        const msg =
+          message as unknown as ApiResponceNotifyExternalTerminalStatus;
         // update _externalTerminals
-        msg.params.forEach(updateTerminal => {
+        msg.params.forEach((updateTerminal) => {
           if (this._externalTerminals) {
-            const terminalIdx = this._externalTerminals.findIndex(t => t.uri === updateTerminal.uri);
+            const terminalIdx = this._externalTerminals.findIndex(
+              (t) => t.uri === updateTerminal.uri,
+            );
             if (terminalIdx !== -1) {
-              Object.assign(this._externalTerminals[terminalIdx], updateTerminal);
+              Object.assign(
+                this._externalTerminals[terminalIdx],
+                updateTerminal,
+              );
             } else {
               this._externalTerminals.push(updateTerminal);
             }
@@ -841,7 +1123,11 @@ export class SonyDevice extends EventEmitter {
         break;
       }
       default: {
-        this.log.error(`Found not implemented notification from device: ${JSON.stringify(message)}`);
+        this.log.error(
+          `Found not implemented notification from device: ${JSON.stringify(
+            message,
+          )}`,
+        );
         break;
       }
     }
@@ -855,7 +1141,9 @@ export class SonyDevice extends EventEmitter {
     if (this._externalTerminals === null) {
       return null;
     }
-    const terminals = this._externalTerminals.filter(terminal => terminal.uri === source);
+    const terminals = this._externalTerminals.filter(
+      (terminal) => terminal.uri === source,
+    );
     if (terminals.length !== 0) {
       return terminals[0];
     } else {
@@ -864,14 +1152,20 @@ export class SonyDevice extends EventEmitter {
   }
 
   /**
-   * Get current power state.  
+   * Get current power state.
    * * `true` if power is on
    */
   public async getPowerState() {
     const service = 'system';
-    const resPowerInfo = await this.axiosInstance.post('/' + service, JSON.stringify(ApiRequestGetPowerStatus));
+    const resPowerInfo = await this.axiosInstance.post(
+      '/' + service,
+      JSON.stringify(ApiRequestGetPowerStatus),
+    );
     const powerInfo = resPowerInfo.data as ApiResponcePowerStatus;
-    return powerInfo.result[0].status === 'activating' || powerInfo.result[0].status==='active';
+    return (
+      powerInfo.result[0].status === 'activating' ||
+      powerInfo.result[0].status === 'active'
+    );
   }
 
   /**
@@ -880,11 +1174,16 @@ export class SonyDevice extends EventEmitter {
    */
   public async getVolumeState() {
     const service = 'audio';
-    const resVolumeInfo = await this.axiosInstance.post('/' + service, JSON.stringify(ApiRequestVolumeInformation));
+    const resVolumeInfo = await this.axiosInstance.post(
+      '/' + service,
+      JSON.stringify(ApiRequestVolumeInformation),
+    );
     const volumeInfo = resVolumeInfo.data as ApiResponceVolumeInformation;
     const activeZone = await this.getActiveZone();
     if (activeZone) {
-      const volumeActiveZone = volumeInfo.result[0].find(vi => vi.output === activeZone.uri);
+      const volumeActiveZone = volumeInfo.result[0].find(
+        (vi) => vi.output === activeZone.uri,
+      );
       if (volumeActiveZone) {
         return volumeActiveZone;
       }
@@ -940,7 +1239,7 @@ export class SonyDevice extends EventEmitter {
 
   /**
    * Sets the audio mute status.
-   * @param mute 
+   * @param mute
    * * `true` - muted
    * * `false` - not muted
    */
@@ -966,7 +1265,7 @@ export class SonyDevice extends EventEmitter {
 
   /**
    * Sets the input source
-   * @param terminal 
+   * @param terminal
    */
   public async setSource(terminal: ExternalTerminal) {
     const service = 'avContent';
@@ -985,7 +1284,10 @@ export class SonyDevice extends EventEmitter {
       reqSetPlayContent.params[0].output = zone.uri;
     }
 
-    await this.axiosInstance.post('/' + service, JSON.stringify(reqSetPlayContent));
+    await this.axiosInstance.post(
+      '/' + service,
+      JSON.stringify(reqSetPlayContent),
+    );
     return terminal;
   }
 
@@ -998,20 +1300,23 @@ export class SonyDevice extends EventEmitter {
     const reqPausePlayingContent: ApiRequestPausePlayingContent = {
       id: 31,
       method: 'pausePlayingContent',
-      params: [ {} ],
+      params: [{}],
       version: '1.1',
     };
     if (zone) {
       reqPausePlayingContent.params[0].output = zone.uri;
     }
-    await this.axiosInstance.post('/' + service, JSON.stringify(reqPausePlayingContent));
+    await this.axiosInstance.post(
+      '/' + service,
+      JSON.stringify(reqPausePlayingContent),
+    );
     return;
   }
 
   /**
-   * Sends command codes of IR remote commander to device via IP  
+   * Sends command codes of IR remote commander to device via IP
    * Some info [here](https://pro-bravia.sony.net/develop/integrate/ircc-ip/overview/index.html)
-   * @param irCode 
+   * @param irCode
    */
   public async sendIRCC(irCode: string) {
     if (this.axiosInstanceSoap) {
@@ -1022,16 +1327,16 @@ export class SonyDevice extends EventEmitter {
 
   /**
    * Press Arrow Up to select the menu items
-   * @returns 
+   * @returns
    */
   public async setUp() {
     const irccCode = 'AAAAAgAAALAAAAB4AQ==';
     return this.sendIRCC(irccCode);
   }
-  
+
   /**
    * Press Arrow Down to select the menu items
-   * @returns 
+   * @returns
    */
   public async setDown() {
     const irccCode = 'AAAAAgAAALAAAAB5AQ==';
@@ -1040,7 +1345,7 @@ export class SonyDevice extends EventEmitter {
 
   /**
    * Press Arrow Right to select the menu items
-   * @returns 
+   * @returns
    */
   public async setRigth() {
     const irccCode = 'AAAAAgAAALAAAAB7AQ==';
@@ -1049,7 +1354,7 @@ export class SonyDevice extends EventEmitter {
 
   /**
    * Press Arrow Left to select the menu items
-   * @returns 
+   * @returns
    */
   public async setLeft() {
     const irccCode = 'AAAAAgAAALAAAAB6AQ==';
@@ -1058,7 +1363,7 @@ export class SonyDevice extends EventEmitter {
 
   /**
    * Press Select to enter the selection
-   * @returns 
+   * @returns
    */
   public async setSelect() {
     const irccCode = 'AAAAAgAAADAAAAAMAQ==';
@@ -1067,7 +1372,7 @@ export class SonyDevice extends EventEmitter {
 
   /**
    * Press Back for returns to the previous menu or exits a menu
-   * @returns 
+   * @returns
    */
   public async setBack() {
     const irccCode = 'AAAAAwAAARAAAAB9AQ==';
@@ -1076,7 +1381,7 @@ export class SonyDevice extends EventEmitter {
 
   /**
    * Press Information for view some info
-   * @returns 
+   * @returns
    */
   public async setInformation() {
     const irccCode = 'AAAAAgAAADAAAABTAQ==';

@@ -1,16 +1,10 @@
 {
   "displayName": "Homebridge Sony Audio",
-  "name": "homebridge-sony-audio",
-  "version": "1.2.0",
+  "name": "homebridge-sony-audio-extended",
+  "version": "0.0.6",
   "description": "Homebridge plugin for control Sony's latest home audio devices",
+  "author": "westcoast5550",
   "license": "Apache-2.0",
-  "repository": {
-    "type": "git",
-    "url": "git://github.com/kovalev-sergey/homebridge-sony-audio.git"
-  },
-  "bugs": {
-    "url": "https://github.com/kovalev-sergey/homebridge-sony-audio/issues"
-  },
   "engines": {
     "node": ">=12.13.0",
     "homebridge": ">=1.3.0"
@@ -29,10 +23,6 @@
     "home theater av receiver",
     "soundbar"
   ],
-  "funding": {
-    "type": "kofi",
-    "url": "https://ko-fi.com/sergeykovalev"
-  },
   "dependencies": {
     "axios": "^0.24.0",
     "fast-xml-parser": "^3.21.1",

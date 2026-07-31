@@ -70,7 +70,7 @@ export class SonyAudioHomebridgePlatform implements DynamicPlatformPlugin {
     this.discoverer.on(DiscoveryEvents.NewDeviceFound, device => this.publishDevice(device));
   }
 
-  publishDevice(device: SonyDevice) {
+  async publishDevice(device: SonyDevice) {
     // generate a unique id for the accessory this should be generated from
     const uuid = this.api.hap.uuid.generate(device.UDN + (process.env.HOMEBRIDGE_SONY_AUDIO_DEV || ''));
 
@@ -85,8 +85,12 @@ export class SonyAudioHomebridgePlatform implements DynamicPlatformPlugin {
 
         // create the accessory handler for the restored accessory
         // this is imported from `platformAccessory.ts`
-        new SonyAudioAccessory(this, existingAccessory);
-        
+        const sonyAccessory = new SonyAudioAccessory(this, existingAccessory);
+
+        // wait for settings/input sources to be built before HomeKit sees the update,
+        // otherwise input sources can show up without their configured names
+        await sonyAccessory.ready;
+
         // update accessory cache with any changes to the accessory details and information
         this.api.updatePlatformAccessories([existingAccessory]);
       } else if (!device) {
@@ -104,7 +108,11 @@ export class SonyAudioHomebridgePlatform implements DynamicPlatformPlugin {
       // store a copy of the device object in the `accessory.context`
       accessory.context = device;
       // create the accessory handler for the newly create accessory
-      new SonyAudioAccessory(this, accessory);
+      const sonyAccessory = new SonyAudioAccessory(this, accessory);
+
+      // wait for settings/input sources to be built before publishing to HomeKit,
+      // otherwise input sources can show up without their configured names
+      await sonyAccessory.ready;
 
       // publish external accessories (the accessory has a television service)
       this.api.publishExternalAccessories(PLUGIN_NAME, [accessory]);

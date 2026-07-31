@@ -1,13 +1,18 @@
+import {
+  GenericApiError,
+  IncompatibleDeviceCategoryError,
+  UnsupportedVersionApiError,
+} from './api';
+import axios, { AxiosError, AxiosInstance, AxiosResponse } from 'axios';
+
+import EventEmitter from 'events';
+import { Logger } from 'homebridge';
 /* eslint-disable max-len */
 import { SonyDevice } from './sonyDevice';
-import { UnsupportedVersionApiError, GenericApiError, IncompatibleDeviceCategoryError } from './api';
-import { Client as ssdp } from 'node-ssdp';
-import { Logger } from 'homebridge';
-import axios, { AxiosInstance, AxiosResponse, AxiosError } from 'axios';
-import xmlParcer from 'fast-xml-parser';
-import type { ValidationError } from 'fast-xml-parser';
 import { URL } from 'url';
-import EventEmitter from 'events';
+import type { ValidationError } from 'fast-xml-parser';
+import { Client as ssdp } from 'node-ssdp';
+import xmlParcer from 'fast-xml-parser';
 
 /**
  * The search target for devices supporting Audio Control API
@@ -15,7 +20,7 @@ import EventEmitter from 'events';
 const SSDP_SEARCH_TARGET = 'urn:schemas-sony-com:service:ScalarWebAPI:1';
 
 export const enum DiscoveryEvents {
-  NewDeviceFound = 'new-device-found'
+  NewDeviceFound = 'new-device-found',
 }
 
 type XmlParserError = ValidationError['err'];
@@ -34,9 +39,7 @@ export class Discoverer extends EventEmitter {
    */
   private errors: Map<string, string>;
 
-  constructor (
-    private readonly log: Logger,
-  ) {
+  constructor(private readonly log: Logger) {
     super();
     this.devices = new Map<string, SonyDevice>();
     this.errors = new Map<string, string>();
@@ -49,7 +52,11 @@ export class Discoverer extends EventEmitter {
       // customLogger: log,
     });
 
-    this.ssdpClient.on('response', (headers: Record<string, string>, code: number) => this.handleSsdpResponse(headers, code));
+    this.ssdpClient.on(
+      'response',
+      (headers: Record<string, string>, code: number) =>
+        this.handleSsdpResponse(headers, code),
+    );
   }
 
   /**
@@ -98,7 +105,9 @@ export class Discoverer extends EventEmitter {
       return;
     }
 
-    this.log.debug(`Start registering a new device from the description: ${location}`);
+    this.log.debug(
+      `Start registering a new device from the description: ${location}`,
+    );
     this.registerDevice(usn, new URL(location));
   }
 
@@ -111,18 +120,25 @@ export class Discoverer extends EventEmitter {
     }
 
     // retrieve the device description
-    axios.get(location.href)
+    axios
+      .get(location.href)
       .then((response) => {
         this.errors.delete(location.href); // clear error if device responded
         let deviceDescription;
         try {
           deviceDescription = xmlParcer.parse(response.data);
         } catch (error) {
-          this.log.debug(`ERROR: Can't parse the response from device during discovery. Error: ${(error as XmlParserError).code}, ${(error as XmlParserError).msg}`);
+          this.log.debug(
+            `ERROR: Can't parse the response from device during discovery. Error: ${
+              (error as XmlParserError).code
+            }, ${(error as XmlParserError).msg}`,
+          );
           return;
         }
         // Check for the presence of the `av:X_ScalarWebAPI_DeviceInfo` tag. If not, then this plugin does not support the device. Fix #7
-        if (!deviceDescription?.root?.device?.['av:X_ScalarWebAPI_DeviceInfo']) {
+        if (
+          !deviceDescription?.root?.device?.['av:X_ScalarWebAPI_DeviceInfo']
+        ) {
           // Found device is not supported by this plugin.
           // So, add it as a fake device to stop further processing
           this.devices.set(usn, null);
@@ -136,7 +152,8 @@ export class Discoverer extends EventEmitter {
         this.devices.set(usn, 'REGISTERING');
 
         // Retrive IRCC service url
-        const serviceList = deviceDescription.root.device.serviceList.service as Array<{serviceId: string; controlURL: string}>;
+        const serviceList = deviceDescription.root.device.serviceList
+          .service as Array<{ serviceId: string; controlURL: string }>;
         let irccServiceUrl = '';
         let irccServiceExist = false;
         for (let i = 0; i < serviceList.length; i++) {
@@ -148,57 +165,98 @@ export class Discoverer extends EventEmitter {
           }
         }
         const reAbsoluteUrl = new RegExp('^(?:[a-z]+:)?//', 'i');
-        const upnpBaseUrl = irccServiceExist ? reAbsoluteUrl.test(irccServiceUrl) ? irccServiceUrl : location.protocol + '//' + location.hostname + ':' + location.port + irccServiceUrl : '';
-        const deviceBaseUrl = deviceDescription.root.device['av:X_ScalarWebAPI_DeviceInfo']?.['av:X_ScalarWebAPI_BaseURL'];
+        const upnpBaseUrl = irccServiceExist
+          ? reAbsoluteUrl.test(irccServiceUrl)
+            ? irccServiceUrl
+            : location.protocol +
+              '//' +
+              location.hostname +
+              ':' +
+              location.port +
+              irccServiceUrl
+          : '';
+        const deviceBaseUrl =
+          deviceDescription.root.device['av:X_ScalarWebAPI_DeviceInfo']?.[
+            'av:X_ScalarWebAPI_BaseURL'
+          ];
         // const deviceServices = deviceDescription.root.device['av:X_ScalarWebAPI_DeviceInfo']?.['av:X_ScalarWebAPI_ServiceList']?.['av:X_ScalarWebAPI_ServiceType'];
         const deviceFriendlyName = deviceDescription.root.device.friendlyName;
         const deviceManufacturer = deviceDescription.root.device.manufacturer;
         const deviceModelName = deviceDescription.root.device.modelName;
         const deviceUDN = deviceDescription.root.device.UDN;
         if (!deviceBaseUrl || !deviceUDN) {
-          this.log.error(`Error response from device during discovery. Url or UDN is not found: Url:${deviceBaseUrl}, UDN:${deviceUDN}`);
+          this.log.error(
+            `Error response from device during discovery. Url or UDN is not found: Url:${deviceBaseUrl}, UDN:${deviceUDN}`,
+          );
           // Found device is not supported by this plugin.
           // So, add it as a fake device to stop further processing
           this.devices.set(usn, null);
           return;
         }
-        
-        this.createDevice(deviceBaseUrl, upnpBaseUrl, deviceUDN, { friendlyName: deviceFriendlyName, manufacturer: deviceManufacturer, modelName: deviceModelName})
-          .then(device => {
+
+        this.createDevice(deviceBaseUrl, upnpBaseUrl, deviceUDN, {
+          friendlyName: deviceFriendlyName,
+          manufacturer: deviceManufacturer,
+          modelName: deviceModelName,
+        })
+          .then((device) => {
             this.devices.set(usn, device);
             // emit an event about new found device
             this.emit(DiscoveryEvents.NewDeviceFound, device);
-            this.log.info('Compatible device found, added:', device.systemInfo.name);
+            this.log.info(
+              'Compatible device found, added:',
+              device.systemInfo.name,
+            );
           })
-          .catch(() => {
+          .catch((err) => {
             this.devices.set(usn, null);
-            this.log.info('Incompatible device found, skipped:', deviceFriendlyName);
+            if (err instanceof IncompatibleDeviceCategoryError) {
+              this.log.info(
+                'Incompatible device found, skipped:',
+                deviceFriendlyName,
+                '-',
+                err.message,
+              );
+            } else {
+              this.log.info(
+                'Incompatible device found, skipped:',
+                deviceFriendlyName,
+              );
+            }
           });
       })
       .catch((err: AxiosError) => {
         // Fixed #1 to stop error log flooding when some devices illegally answer to discovering
-        if (this.errors.get(location.href) !== err.message ) {
-          this.log.debug(`ERROR: Can't retrieve the device description at ${location.href}: ${err}.\nIt looks like you have a problem in your network environment. All the same errors will be omitted.`);
+        if (this.errors.get(location.href) !== err.message) {
+          this.log.debug(
+            `ERROR: Can't retrieve the device description at ${location.href}: ${err}.\nIt looks like you have a problem in your network environment. All the same errors will be omitted.`,
+          );
           this.errors.set(location.href, err.message);
           this.devices.delete(usn);
         }
       });
   }
 
-  createDevice(baseUrl: string, upnpBaseUrl: string, udn: string, opt: Record<string, string>) {
+  createDevice(
+    baseUrl: string,
+    upnpBaseUrl: string,
+    udn: string,
+    opt: Record<string, string>,
+  ) {
     return new Promise<SonyDevice>((resolve, reject) => {
-    
       const deviceUrl = new URL(baseUrl);
       const upnpUrl = upnpBaseUrl !== '' ? new URL(upnpBaseUrl) : undefined;
-      
+
       SonyDevice.createDevice(deviceUrl, upnpUrl, udn, this.log)
         .then((device) => {
           device.systemInfo.name = opt.friendlyName ? opt.friendlyName : '';
-          device.manufacturer = opt.manufacturer ? opt.manufacturer : device.manufacturer;
+          device.manufacturer = opt.manufacturer
+            ? opt.manufacturer
+            : device.manufacturer;
           device.systemInfo.model = opt.modelName ? opt.modelName : '';
           resolve(device);
         })
-        .catch(err => {
+        .catch((err) => {
           if (err instanceof UnsupportedVersionApiError) {
             this.log.debug(err.message);
           } else if (err instanceof IncompatibleDeviceCategoryError) {
@@ -212,14 +270,16 @@ export class Discoverer extends EventEmitter {
   }
 
   /**
-   * Check the API response for returned error  
+   * Check the API response for returned error
    * Decsription of errors [here](https://developer.sony.com/develop/audio-control-api/api-references/error-codes).
    * @param response
    */
   responseInterceptor(response: AxiosResponse) {
     if ('error' in response.data) {
       // TODO: add a device ip address for identification of the device
-      const errMsg = `Device API got an error: ${JSON.stringify(response.data)}`;
+      const errMsg = `Device API got an error: ${JSON.stringify(
+        response.data,
+      )}`;
       return Promise.reject(new GenericApiError(errMsg));
     } else {
       return response;

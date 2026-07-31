@@ -33,6 +33,14 @@ export class SonyAudioAccessory {
 
   private accessorySettings!: SonyAudioAccessorySettings;
 
+  /**
+   * Resolves once settings are loaded and input sources are built from the device.
+   * The platform must await this before publishing/updating the accessory in HomeKit,
+   * otherwise HomeKit can snapshot the accessory before ConfiguredName is set on the
+   * input sources, showing generic "Input Source 1/2/3..." labels.
+   */
+  public readonly ready: Promise<void>;
+
   constructor(
     private readonly platform: SonyAudioHomebridgePlatform,
     private readonly accessory: PlatformAccessory<SonyDevice>,
@@ -62,10 +70,11 @@ export class SonyAudioAccessory {
     this.serviceTvSpeaker.setCharacteristic(this.platform.Characteristic.VolumeControlType,
       this.platform.Characteristic.VolumeControlType.ABSOLUTE);
     
-    SonyAudioAccessorySettings.GetInstance(accessory.UUID, platform.api.user.persistPath(), this.platform.log)
+    this.ready = SonyAudioAccessorySettings.GetInstance(accessory.UUID, platform.api.user.persistPath(), this.platform.log)
       .then(settings => this.accessorySettings = settings)
       .then(() => this.device.getInputs())
-      .then(terminals => this.buildInputs(terminals));
+      .then(terminals => this.buildInputs(terminals))
+      .catch(err => this.platform.log.error('Failed to build input sources:', err));
 
     // subcribe to events from device
     this.device.on(DEVICE_EVENTS.VOLUME, volume => this.onChangeVolume(volume));
@@ -437,16 +446,37 @@ export class SonyAudioAccessory {
 
   getInputSourceCurrentVisibilityState(serviceInputSource: Service, callback: CharacteristicGetCallback) {
     this.platform.log.debug('Get Characteristic InputSource Current Visibility State');
+    let callbackCalled = false;
     this.accessorySettings.getInputVisibility(serviceInputSource.subtype!, serviceInputSource.getCharacteristic(this.platform.Characteristic.CurrentVisibilityState).value as 0| 1)
-      .then(inputVisibility => callback(null, inputVisibility))
-      .catch(err => callback(err));
-    
+      .then(inputVisibility => {
+        if (!callbackCalled) {
+          callbackCalled = true;
+          callback(null, inputVisibility);
+        }
+      })
+      .catch(err => {
+        if (!callbackCalled) {
+          callbackCalled = true;
+          callback(err);
+        }
+      });
   }
 
   getInputSourceTargetVisibilityState(serviceInputSource: Service, callback: CharacteristicGetCallback) {
     this.platform.log.debug('Get Characteristic InputSource Target Visibility State');
+    let callbackCalled = false;
     this.accessorySettings.getInputVisibility(serviceInputSource.subtype!, serviceInputSource.getCharacteristic(this.platform.Characteristic.TargetVisibilityState).value as 0| 1)
-      .then(inputVisibility => callback(null, inputVisibility))
-      .catch(err => callback(err));
+      .then(inputVisibility => {
+        if (!callbackCalled) {
+          callbackCalled = true;
+          callback(null, inputVisibility);
+        }
+      })
+      .catch(err => {
+        if (!callbackCalled) {
+          callbackCalled = true;
+          callback(err);
+        }
+      });
   }
 }
