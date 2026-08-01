@@ -3,6 +3,9 @@
 # Ignore compiled code
 dist
 
+# Vercel (should never be here - this is a Homebridge plugin, not a Vercel project)
+.vercel
+
 # ------------- Defaults ------------- #
 
 # Logs
@@ -120,3 +123,4 @@ dist
 .yarn/unplugged
 .yarn/build-state.yml
 .pnp.*
+.vercel
