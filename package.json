@@ -1,7 +1,7 @@
 {
   "displayName": "Homebridge Sony Audio",
   "name": "homebridge-sony-audio-extended",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Homebridge plugin for control Sony's latest home audio devices",
   "author": "westcoast5550",
   "license": "Apache-2.0",
