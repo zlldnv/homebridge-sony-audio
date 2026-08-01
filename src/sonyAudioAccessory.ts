@@ -108,10 +108,12 @@ export class SonyAudioAccessory {
    * @param terminals 
    */
   async buildInputs(terminals: ExternalTerminal[]) {
+    const activeSubtypes = new Set<string>();
     for (let index = 0; index < terminals.length; index++) {
       const terminal = terminals[index];
-      
+
       const inputSourceSubtype = this.getInputSubtype(terminal);
+      activeSubtypes.add(inputSourceSubtype);
       const identifier = index;
       const serviceInputSource = this.accessory.getService(terminal.uri) ||
         this.accessory.addService(this.platform.Service.InputSource, terminal.uri, inputSourceSubtype);
@@ -220,6 +222,13 @@ export class SonyAudioAccessory {
 
       this.serviceTv.addLinkedService(serviceInputSource);
     }
+
+    // Remove any input source services left over from a terminal that the device no longer reports
+    // (e.g. from an earlier plugin version or a source that disappeared) so HomeKit doesn't keep
+    // showing stale/unnamed inputs.
+    this.accessory.services
+      .filter(service => service.UUID === this.platform.Service.InputSource.UUID && !activeSubtypes.has(service.subtype!))
+      .forEach(service => this.accessory.removeService(service));
   }
 
   /**
