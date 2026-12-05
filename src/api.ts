@@ -37,6 +37,18 @@ export const ApiRequestCurrentExternalTerminalsStatus = {
 };
 
 /**
+ * Version 1.2 of the same request. Multi-zone receivers (e.g. STR-AN1000) answer 1.0
+ * with only a fraction of their inputs; 1.2 returns all of them, plus the output zones.
+ * `output: ''` means every output.
+ */
+export const ApiRequestCurrentExternalTerminalsStatusV12 = {
+  method: 'getCurrentExternalTerminalsStatus',
+  id: 66,
+  params: [{ output: '' }],
+  version: '1.2',
+};
+
+/**
  * Gets the current volume level and mute status.
  * Uses for init info about volume settings.
  * Docs [here](https://developer.sony.com/develop/audio-control-api/api-references/api-overview-2#_getvolumeinformation_v1_1)
@@ -340,6 +352,8 @@ export interface ApiResponceExternalTerminalStatus {
  * Describes the device playing content.
  */
 export interface PlayingContentInfo {
+  /** The URI of the output zone this information is about */
+  output?: string;
   /**
    * The source of the playing content, described by the base URI of the content, or "" if it is undefined.
    */

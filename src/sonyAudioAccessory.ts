@@ -343,7 +343,8 @@ export class SonyAudioAccessory {
     if (terminal) {
       const inputSubtype = this.getInputSubtype(terminal);
       const inputSourceId = this.inputSourceIds.get(inputSubtype);
-      if (inputSourceId) {
+      // the first input has identifier 0
+      if (inputSourceId !== undefined) {
         this.serviceTv.updateCharacteristic(this.platform.Characteristic.ActiveIdentifier, inputSourceId);
         this.platform.log.debug('Set Characteristic ActiveIdentifier -> ', inputSourceId);
       }

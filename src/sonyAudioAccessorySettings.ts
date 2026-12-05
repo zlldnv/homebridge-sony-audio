@@ -86,7 +86,8 @@ export class SonyAudioAccessorySettings {
 
   async getInputName(id: string, defaultName: string) {
     let input = this.getInput(id);
-    if (input === undefined || !input.name) {
+    // "Input Source", "Input Source 2"... are HomeKit placeholders, not names anybody chose
+    if (input === undefined || !input.name || /^Input Source( \d+)?$/.test(input.name)) {
       input = await this.setInputName(id, defaultName);
     }
     return input.name!;

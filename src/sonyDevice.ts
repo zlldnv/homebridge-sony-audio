@@ -2,6 +2,7 @@ import {
   ApiNotification,
   ApiNotificationResponce,
   ApiRequestCurrentExternalTerminalsStatus,
+  ApiRequestCurrentExternalTerminalsStatusV12,
   ApiRequestGetInterfaceInformation,
   ApiRequestGetPowerStatus,
   ApiRequestGetSchemeList,
@@ -319,6 +320,17 @@ const DEVICE_TERMINALS: {
 
 const RE_EXT_OUTPUT = new RegExp('extOutput:*');
 
+/** The main zone of a multi-zone receiver: the one the HomeKit accessory controls */
+const MAIN_ZONE_URI = 'extOutput:zone?zone=1';
+
+/** Names for inputs the device reports with an empty title */
+const FALLBACK_TITLES: Record<string, string> = {
+  'extInput:bd-dvd': 'BD/DVD',
+  'extInput:sat-catv': 'SAT/CATV',
+  'extInput:video': 'Video',
+  'extInput:line': 'Analog',
+};
+
 const SUBSCRIBE_NOTIFICATIONS = [
   {
     service: 'system',
@@ -473,13 +485,7 @@ export class SonyDevice extends EventEmitter {
   public async getExternalTerminals(): Promise<ExternalTerminal[] | null> {
     if (!this._externalTerminals) {
       // get the terminals info from device
-      const resTerminals = await this.axiosInstance.post(
-        '/avContent',
-        JSON.stringify(ApiRequestCurrentExternalTerminalsStatus),
-      );
-      const terminals =
-        resTerminals.data as unknown as ApiResponceExternalTerminalStatus;
-      this._externalTerminals = terminals.result[0];
+      this._externalTerminals = await this.fetchExternalTerminals();
 
       // Try to get all sources using getSourceList API to find missing inputs
       try {
@@ -581,6 +587,13 @@ export class SonyDevice extends EventEmitter {
         }
       });
 
+      // Name the inputs the device leaves untitled
+      this._externalTerminals?.forEach((terminal) => {
+        if (!terminal.title && FALLBACK_TITLES[terminal.uri]) {
+          terminal.title = FALLBACK_TITLES[terminal.uri];
+        }
+      });
+
       // Add auto-naming for zones (outputs)
       this._externalTerminals?.forEach((terminal) => {
         if (RE_EXT_OUTPUT.test(terminal.uri)) {
@@ -594,6 +607,30 @@ export class SonyDevice extends EventEmitter {
       });
     }
     return this._externalTerminals;
+  }
+
+  /**
+   * Ask the device for its terminals, preferring version 1.2 and falling back to 1.0
+   */
+  private async fetchExternalTerminals(): Promise<ExternalTerminal[]> {
+    if (this.validateRequest('avContent', ApiRequestCurrentExternalTerminalsStatusV12)) {
+      try {
+        const res = await this.axiosInstance.post(
+          '/avContent',
+          JSON.stringify(ApiRequestCurrentExternalTerminalsStatusV12),
+        );
+        const terminals = res.data as unknown as ApiResponceExternalTerminalStatus;
+        return terminals.result[0];
+      } catch (err) {
+        this.log.debug('getCurrentExternalTerminalsStatus 1.2 failed, falling back to 1.0');
+      }
+    }
+    const res = await this.axiosInstance.post(
+      '/avContent',
+      JSON.stringify(ApiRequestCurrentExternalTerminalsStatus),
+    );
+    const terminals = res.data as unknown as ApiResponceExternalTerminalStatus;
+    return terminals.result[0];
   }
 
   /**
@@ -650,11 +687,17 @@ export class SonyDevice extends EventEmitter {
   }
 
   /**
-   * Return external terminals which are inputs
+   * Return external terminals which are inputs. On a multi-zone device only
+   * the inputs that can be routed to the main zone are returned.
    */
   public async getInputs(): Promise<ExternalTerminal[]> {
     const exTerminals = await this.getExternalTerminals();
-    const inputs = exTerminals?.filter((t) => !RE_EXT_OUTPUT.test(t.uri));
+    const hasMainZone = !!exTerminals?.some((t) => t.uri === MAIN_ZONE_URI);
+    const inputs = exTerminals?.filter(
+      (t) =>
+        !RE_EXT_OUTPUT.test(t.uri) &&
+        (!hasMainZone || !t.outputs || t.outputs.includes(MAIN_ZONE_URI)),
+    );
     return inputs ? inputs : [];
   }
 
@@ -668,16 +711,18 @@ export class SonyDevice extends EventEmitter {
   }
 
   /**
-   * Return active zone.
-   * If no active zone, return `null`.
-   * It's mean that only one zone exist, i.e. no output terminals
+   * Return the zone that commands and state queries are addressed to:
+   * the main zone if the device has one, otherwise the first active zone.
+   * `null` means the device reports no output terminals.
    */
   public async getActiveZone(): Promise<ExternalTerminal | null> {
     const zones = await this.getZones();
     if (zones === null) {
       return null;
     } else {
-      const activeZone = zones.find((zone) => zone.active === 'active');
+      const activeZone =
+        zones.find((zone) => zone.uri === MAIN_ZONE_URI) ??
+        zones.find((zone) => zone.active === 'active');
       return activeZone ? activeZone : null;
     }
   }
@@ -1063,6 +1108,7 @@ export class SonyDevice extends EventEmitter {
         const msg = message as unknown as ApiResponceNotifyVolumeInformation;
 
         const volumeInfo = msg.params[0];
+        const otherZone = this.isOtherZone(volumeInfo.output);
         // update _volumeInformation
         if (this._volumeInformation) {
           const volumeIdx = this._volumeInformation.findIndex(
@@ -1080,6 +1126,9 @@ export class SonyDevice extends EventEmitter {
               ? false
               : null;
         const volume = volumeInfo.volume;
+        if (otherZone) {
+          break;
+        }
         if (volume !== -1) {
           this.emit(DEVICE_EVENTS.VOLUME, volume);
         }
@@ -1091,6 +1140,9 @@ export class SonyDevice extends EventEmitter {
       case NotificationMethods.CONTENT: {
         // receive like {"method":"notifyPlayingContentInfo","params":[{"contentKind":"input","output":"extOutput:zone?zone=1","source":"extInput:video?port=1","uri":"extInput:video?port=1"}],"version":"1.0"}
         const msg = message as unknown as ApiResponceNotifyPlayingContentInfo;
+        if (this.isOtherZone(msg.params[0].output)) {
+          break;
+        }
         const source = msg.params[0].source || msg.params[0].uri; // maybe overcheck
         this.emit(DEVICE_EVENTS.SOURCE, source);
         break;
@@ -1131,6 +1183,17 @@ export class SonyDevice extends EventEmitter {
         break;
       }
     }
+  }
+
+  /**
+   * Is a notification about a zone other than the main one?
+   */
+  private isOtherZone(output?: string): boolean {
+    return (
+      !!output &&
+      output !== MAIN_ZONE_URI &&
+      !!this._externalTerminals?.some((t) => t.uri === MAIN_ZONE_URI)
+    );
   }
 
   /**
